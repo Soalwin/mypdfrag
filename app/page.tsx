@@ -1,9 +1,10 @@
 "use client";
 
-import { ArrowDownRight, ArrowRight, BookOpen, FileText, LogOut, MessageSquareText } from "lucide-react";
+import { ArrowDownRight, ArrowRight, BookOpen, FileText, LogOut } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { z } from "zod";
 import { UploadForm, uploadMessage } from "./upload";
+import { Conversation, historySchema } from "./chat";
 
 const sessionSchema = z.object({ user: z.object({ name: z.string(), email: z.email() }) }).nullable();
 const documentsSchema = z.object({
@@ -17,14 +18,6 @@ const documentsSchema = z.object({
     })),
   })),
 });
-const historySchema = z.object({
-  revision: z.number(),
-  messages: z.array(z.object({
-    id: z.string(), role: z.string(), content: z.string(),
-    sources: z.array(z.object({ url: z.string().startsWith("/api/documents/"), documentName: z.string(), page: z.number() })),
-  })),
-});
-
 type Session = z.infer<typeof sessionSchema>;
 type Workspace = { library: z.infer<typeof documentsSchema>; history: z.infer<typeof historySchema> };
 
@@ -62,7 +55,7 @@ export default function Home() {
       if (reading || request.signal.aborted) return;
       reading = true;
       try {
-        const [library, history] = await Promise.all(["documents", "messages"].map((route) =>
+        const [library, history] = await Promise.all(["documents", "messages?latest=true"].map((route) =>
           fetch(`/api/${route}`, { cache: "no-store", signal: request.signal })));
         if (request.signal.aborted) return;
         if (library.status === 401 || history.status === 401) {
@@ -76,7 +69,14 @@ export default function Home() {
           history: historySchema.parse(await history.json()),
         };
         if (!request.signal.aborted && parsed.library.revision === parsed.history.revision) {
-          setWorkspace(parsed);
+          setWorkspace((previous) => {
+            if (previous && previous.history.revision > parsed.history.revision) return previous;
+            if (previous?.history.revision === parsed.history.revision &&
+              (previous.history.messages.at(-1)?.sequence ?? 0) > (parsed.history.messages.at(-1)?.sequence ?? 0)) {
+              return { library: parsed.library, history: previous.history };
+            }
+            return parsed;
+          });
           setError((previous) => previous === "Your workspace could not load. Try refreshing." ? "" : previous);
         }
       } catch {
@@ -177,21 +177,19 @@ export default function Home() {
           <section className="conversation">
             <div className="account">{session.user.email}</div>
             {error && <p className="error" role="alert">{error}</p>}
-            {workspace && workspace.history.messages.length > 0 ? (
-              <ol className="history">{workspace.history.messages.map((message) => (
-                <li key={message.id}>
-                  <strong>{message.role === "assistant" ? "Document Chat" : "You"}</strong>
-                  <p>{message.content}</p>
-                  {message.sources.map((source, index) => <a key={index} href={source.url} target="_blank" rel="noreferrer">{source.documentName}, page {source.page}</a>)}
-                </li>
-              ))}</ol>
-            ) : (
-              <div className="empty">
-                <span className="empty-icon"><MessageSquareText aria-hidden="true" size={25} /></span>
-                <h1>Your document workspace</h1>
-                <p>Upload a PDF to your library and follow its processing progress here. Chat is coming in the next milestone.</p>
-              </div>
-            )}
+            <Conversation history={workspace?.history}
+              hasReady={!!workspace?.library.documents.some((doc) =>
+                doc.versions.some(({ id, status }) => id === doc.currentVersionId && status === "ready"))}
+              onExchange={(exchange) => {
+                setWorkspace((previous) => {
+                  if (!previous || previous.history.revision !== exchange.revision) return previous;
+                  const byId = new Map([...previous.history.messages, ...exchange.messages].map((message) => [message.id, message]));
+                  const messages = [...byId.values()].sort((first, second) => first.sequence - second.sequence).slice(-50);
+                  return { ...previous, history: { revision: exchange.revision, messages } };
+                });
+              }}
+              onChanged={() => setLibraryRefresh((value) => value + 1)}
+              onUnauthorized={() => { setWorkspace(null); setSession(null); }} />
           </section>
         </main>
       ) : (

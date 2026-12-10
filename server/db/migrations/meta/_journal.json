@@ -15,6 +15,13 @@
       "when": 1796924029275,
       "tag": "0001_ingestion_metadata",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796925321106,
+      "tag": "0002_chat_claims",
+      "breakpoints": true
     }
   ]
 }

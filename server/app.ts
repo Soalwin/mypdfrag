@@ -1,21 +1,24 @@
 import express, { type ErrorRequestHandler } from "express";
 import { rateLimit } from "express-rate-limit";
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
-import { and, asc, eq, gt, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { createAuth } from "./auth";
 import type { Config } from "./config";
 import type { Database } from "./db";
 import { citations, chunks, documents, documentVersions, jobs, messages, userState } from "./db/schema";
 import { mountUpload } from "./ingestion/upload";
+import { mountChat, type ChatDependencies } from "./chat/route";
+import { readyOwned, sourceFields, sourceLink } from "./chat/retrieval";
 
 const historyQuery = z.object({
   after: z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0),
   limit: z.coerce.number().int().min(1).max(100).default(50),
-});
+  latest: z.enum(["true", "false"]).default("false"),
+}).refine(({ latest, after }) => latest === "false" || after === 0);
 const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export function createApp(db: Database, config: Config) {
+export function createApp(db: Database, config: Config, chat?: ChatDependencies) {
   const app = express();
   const auth = createAuth(db, config);
   app.disable("x-powered-by");
@@ -48,6 +51,7 @@ export function createApp(db: Database, config: Config) {
       return;
     }
     res.locals.userId = session.user.id;
+    res.locals.sessionId = session.session.id;
     next();
   });
 
@@ -93,6 +97,7 @@ export function createApp(db: Database, config: Config) {
   });
 
   mountUpload(protectedApi, db);
+  if (chat) mountChat(protectedApi, db, chat);
 
   protectedApi.get("/documents/:id/versions/:versionId/file", async (req, res) => {
     const [version] = await db.select({ file: documentVersions.file }).from(documentVersions)
@@ -125,38 +130,33 @@ export function createApp(db: Database, config: Config) {
       res.status(422).json({ code: "INVALID_PAGINATION" });
       return;
     }
-    const { after, limit } = parsed.data;
+    const { after, limit, latest } = parsed.data;
     const userId: string = res.locals.userId;
     const result = await db.transaction(async (tx) => {
       const [state] = await tx.select().from(userState).where(eq(userState.userId, userId));
       const revision = state?.corpusRevision ?? 0;
       const rows = await tx.select().from(messages).where(and(
         eq(messages.userId, userId), eq(messages.corpusRevision, revision), gt(messages.sequence, after),
-      )).orderBy(asc(messages.sequence)).limit(limit + 1);
+      )).orderBy(latest === "true" ? desc(messages.sequence) : asc(messages.sequence)).limit(limit + 1);
       const page = rows.slice(0, limit);
+      if (latest === "true") page.reverse();
       const sources = page.length === 0 ? [] : await tx.select({
-        messageId: citations.messageId, quote: citations.quote, page: chunks.page,
-        extractionMethod: chunks.extractionMethod, documentId: documents.id,
-        documentName: documents.name, versionId: documentVersions.id,
+        ...sourceFields, messageId: citations.messageId, quote: citations.quote, claimIndex: citations.claimIndex,
       }).from(citations)
         .innerJoin(chunks, eq(citations.chunkId, chunks.id))
         .innerJoin(documentVersions, eq(chunks.versionId, documentVersions.id))
         .innerJoin(documents, eq(documentVersions.documentId, documents.id))
         .where(and(
           inArray(citations.messageId, page.map(({ id }) => id)),
-          eq(documents.userId, userId),
-          eq(documents.currentVersionId, documentVersions.id),
-          eq(documentVersions.status, "ready"),
-        ));
+          readyOwned(userId),
+        )).orderBy(asc(citations.claimIndex), asc(citations.id));
       return {
         revision,
-        nextAfter: rows.length > limit ? page.at(-1)?.sequence : null,
-        messages: page.map(({ id, role, content, sequence, createdAt }) => ({
-          id, role, content, sequence, createdAt,
-          sources: sources.filter((source) => source.messageId === id).map((source) => ({
-            ...source,
-            url: `/api/documents/${encodeURIComponent(source.documentId)}/versions/${encodeURIComponent(source.versionId)}/file#page=${source.page}`,
-          })),
+        nextAfter: latest === "false" && rows.length > limit ? page.at(-1)?.sequence : null,
+        messages: page.map(({ id, role, content, claims, sequence, createdAt }) => ({
+          id, role, content, claims, sequence, createdAt,
+          sources: sources.filter((source) => source.messageId === id)
+            .map(({ messageId: _messageId, ...source }) => sourceLink(source)),
         })),
       };
     });
@@ -164,12 +164,17 @@ export function createApp(db: Database, config: Config) {
   });
   protectedApi.use((_req, res) => { res.status(404).json({ code: "NOT_FOUND" }); });
   app.use("/api", protectedApi);
-  const handleError: ErrorRequestHandler = (_error, _req, res, _next) => {
+  const handleError: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
     if (res.headersSent) {
       res.destroy();
       return;
     }
-    res.status(500).json({ code: "INTERNAL_ERROR" });
+    const status = typeof error === "object" && error && "status" in error ? error.status : undefined;
+    if (status === 413 || status === 400 || status === 415) {
+      res.status(status === 413 ? 413 : 422).json({ code: "INVALID_QUESTION" });
+    } else {
+      res.status(500).json({ code: "INTERNAL_ERROR" });
+    }
   };
   app.use(handleError);
   return app;

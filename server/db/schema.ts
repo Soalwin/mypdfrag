@@ -78,6 +78,7 @@ export const messages = pgTable("messages", {
   userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
   role: text("role", { enum: ["user", "assistant"] }).notNull(),
   content: text("content").notNull(),
+  claims: text("claims").array(),
   corpusRevision: integer("corpus_revision").notNull(),
   createdAt: createdAt(),
   sequence: bigint("sequence", { mode: "number" }).notNull().generatedAlwaysAsIdentity(),
@@ -91,6 +92,7 @@ export const citations = pgTable("citations", {
   messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
   chunkId: text("chunk_id").notNull().references(() => chunks.id, { onDelete: "cascade" }),
   quote: text("quote").notNull(),
+  claimIndex: integer("claim_index"),
 }, (table) => [
   index("citations_message").on(table.messageId),
   index("citations_chunk").on(table.chunkId),

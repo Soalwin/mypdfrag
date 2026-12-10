@@ -73,6 +73,34 @@ h1, .auth-panel h2 { font-family: Georgia, serif; font-weight: 400; letter-spaci
 .history li { border: 1px solid var(--line); background: var(--panel); padding: 18px; border-radius: 12px; overflow-wrap: anywhere; }
 .history p { white-space: pre-wrap; margin-block: 7px; }
 .history a { display: block; font-size: .85rem; }
+.chat-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; align-items: start; }
+.chat-layout.has-source { grid-template-columns: minmax(0, 1fr) minmax(200px, 260px); }
+.chat-main { min-width: 0; }
+.chat-main .empty { margin-bottom: 42px; }
+.history .question-message { background: var(--tint); justify-self: end; width: fit-content; max-width: min(86%, 600px); }
+.history strong { font-size: .84rem; }
+.history p:last-child { margin-bottom: 0; }
+.chat-notice, .chat-form { max-width: 720px; margin-inline: auto; }
+.chat-notice { margin-block: 12px; font-size: .87rem; }
+.chat-form { display: grid; gap: 7px; margin-block: 18px 0; }
+.chat-form label { font-size: .85rem; font-weight: 650; }
+.chat-input { display: flex; align-items: flex-end; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 7px; background: var(--panel); }
+.chat-input textarea { min-width: 0; flex: 1; resize: vertical; padding: 5px 6px; }
+.chat-input .primary { min-height: 38px; padding: 8px 11px; }
+.citation-list { display: inline-flex; gap: 4px; vertical-align: baseline; }
+.citation-number { min-width: 24px; min-height: 24px; border-radius: 5px; background: var(--tint); color: var(--accent); font-weight: 700; font-size: .75rem; }
+.citation-number[aria-pressed="true"] { background: var(--accent); color: white; }
+.source-panel { margin-top: 24px; position: sticky; top: 20px; padding: 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); overflow-wrap: anywhere; }
+.source-panel p { font-size: .78rem; color: var(--muted); margin-top: 6px; }
+.source-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+.source-heading h2 { font-weight: 650; }
+.source-panel blockquote { white-space: pre-wrap; border-left: 2px solid var(--accent); padding-left: 10px; margin-block: 12px; font-size: .86rem; max-height: 42vh; overflow: auto; }
+.source-panel a { display: inline-flex; gap: 6px; align-items: center; margin-top: 10px; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; font-size: .85rem; }
+
+@media (max-width: 1100px) {
+  .chat-layout.has-source { grid-template-columns: minmax(0, 1fr); }
+  .source-panel { grid-row: 1; position: static; }
+}
 
 @media (max-width: 740px) {
   .topbar { min-height: 66px; }

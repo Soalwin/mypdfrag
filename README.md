@@ -1,6 +1,6 @@
 # Document Chat
 
-Document Chat is a local, single-instance prototype. Sign up, upload PDF files to a private library, watch page-by-page ingestion progress, and open the original PDFs after processing. The server prepares searchable text and embeddings for the upcoming chat milestone.
+Document Chat is a local, single-instance prototype. Upload PDFs to a private library, ask questions across the ready documents, and open citations at the original physical PDF page.
 
 ## Run locally
 
@@ -31,6 +31,13 @@ Run `npm run check` for strict TypeScript checks and `npm test` for integration 
 
 Use non-confidential demo files. Gemini receives complete single pages when the local extractor flags them as complex or scanned. Layout detection and transcription are heuristic, and scanned pages may lack local text for comparison. Review the original PDF when verifying an extracted value.
 
+## Ask a question
+
+- After a PDF is ready, ask a question in the workspace. Select a numbered citation to see the extracted quote and open its source page. The workspace shows the latest 50 messages in the current corpus revision.
+- Search combines cosine similarity, PostgreSQL full-text search, and bounded literal matching for identifiers and numeric values. Each search branch filters by owner, current version, and ready status before ranking. Follow-up rewrites use recent history from the current revision as context and search alongside the original question.
+- Gemini receives the question and selected excerpts. The server checks that quotes occur in those excerpts, checks numeric values and common units, then asks Gemini to verify each claim against only its cited quotes. The server refuses when evidence is insufficient and reports service failures separately. The project quota must allow two calls per supported standalone answer and up to three when a follow-up needs rewriting. Ingestion shares the same quota and leaves capacity for chat.
+- The server checks the session, corpus revision, and source versions again before committing an exchange. A change during verification can return `DOCUMENTS_CHANGED`. Retrieval and verification can still miss evidence or conflicts, and the app does not promise complete counts or whole-corpus summaries.
+
 ## Remaining work
 
-The next milestone adds hybrid retrieval, grounded answer generation, citation verification, and a source panel. Document replacement, deletion, and stale-answer handling follow. Duplicate filenames currently return a confirmation-required response. Password reset and email verification are outside the current prototype.
+The next milestone adds document replacement and deletion, with chat invalidation and synchronization across tabs. Duplicate filenames currently return a confirmation-required response. Password reset and email verification are outside the current prototype.

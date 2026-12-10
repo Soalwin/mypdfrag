@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { createApp } from "./app";
 import { readConfig } from "./config";
 import { openDatabase } from "./db";
+import { createGemini } from "./gemini";
 import { createEmbedder } from "./ingestion/embeddings";
 import { createTranscriber } from "./ingestion/extraction";
 import { startIngestion } from "./ingestion/jobs";
@@ -11,7 +12,9 @@ async function main() {
   if (existsSync(".env")) process.loadEnvFile(".env");
   const config = readConfig();
   const { db, close } = await openDatabase(config.DATA_DIR);
-  const server = createApp(db, config).listen(config.EXPRESS_PORT, "127.0.0.1");
+  const generate = createGemini(config);
+  const loadEmbedder = createEmbedder("./.model-cache");
+  const server = createApp(db, config, { generate, loadEmbedder }).listen(config.EXPRESS_PORT, "127.0.0.1");
   server.requestTimeout = 55_000;
   try {
     await once(server, "listening");
@@ -21,8 +24,8 @@ async function main() {
   }
   console.info(`API ready on 127.0.0.1:${config.EXPRESS_PORT}`);
   const stopIngestion = startIngestion(db, {
-    loadEmbedder: createEmbedder("./.model-cache"),
-    transcribe: createTranscriber(config),
+    loadEmbedder,
+    transcribe: createTranscriber(generate),
   });
 
   let stopping = false;

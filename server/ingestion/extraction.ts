@@ -1,7 +1,5 @@
-import { setTimeout as sleep } from "node:timers/promises";
-import { ApiError, GoogleGenAI } from "@google/genai";
 import { z } from "zod";
-import type { Config } from "../config";
+import { GeminiError, type GenerateJson } from "../gemini";
 import { IngestionError } from "./errors";
 import type { LocalPage } from "./pdf";
 
@@ -24,73 +22,14 @@ column headers, row labels, empty cells and footnotes. Do not fill missing cells
 no visible headers, use an empty headers array. Use kind "prose" with text and leave the table fields
 empty, or use kind "table" and leave text empty. Preserve all visible content. A blank page has no blocks.`;
 
-const windowMs = 60_000;
-const estimatedPageTokens = 8_000;
-
-function retryAfter(header: string | null): number {
-  if (!header) return 0;
-  const seconds = Number(header);
-  return Number.isFinite(seconds) ? Math.max(0, seconds * 1000) : Math.max(0, Date.parse(header) - Date.now()) || 0;
-}
-
-export function createTranscriber(config: Config): Transcribe {
-  const client = new GoogleGenAI({ apiKey: config.GEMINI_API_KEY, vertexai: false });
-  const reservations: number[] = [];
-  // Keep one request and one page's estimated tokens available for future interactive calls.
-  const pageCapacity = Math.min(config.GEMINI_RPM - 1, Math.floor(config.GEMINI_TPM / estimatedPageTokens) - 1);
-
-  async function reserve(signal: AbortSignal) {
-    while (true) {
-      signal.throwIfAborted();
-      const now = Date.now();
-      while (reservations.length > 0 && reservations[0] <= now - windowMs) reservations.shift();
-      if (reservations.length < pageCapacity) {
-        reservations.push(now);
-        return;
-      }
-      await sleep(reservations[0] + windowMs - now, undefined, { signal });
-    }
-  }
-
+export function createTranscriber(generate: GenerateJson): Transcribe {
   return async (pdf, signal) => {
-    await reserve(signal);
-    let retryAfterMs = 0;
-    const fetchSignal = AbortSignal.any([signal, AbortSignal.timeout(config.GEMINI_TIMEOUT_MS)]);
-    let text: string;
     try {
-      const result = await client.models.generateContent({
-        model: config.GEMINI_MODEL,
-        contents: [{ role: "user", parts: [
-          { text: extractionPrompt },
-          { inlineData: { mimeType: "application/pdf", data: Buffer.from(pdf).toString("base64") } },
-        ] }],
-        config: {
-          abortSignal: fetchSignal,
-          maxOutputTokens: 6_000,
-          responseMimeType: "application/json",
-          responseJsonSchema: z.toJSONSchema(pageSchema),
-          automaticFunctionCalling: { disable: true },
-          httpOptions: {
-            retryOptions: { attempts: 1 },
-            fetch: async (input, init) => {
-              const response = await fetch(input, { ...init, signal: fetchSignal, redirect: "error" });
-              retryAfterMs = retryAfter(response.headers.get("retry-after"));
-              return response;
-            },
-          },
-        },
+      const { blocks } = await generate({
+        lane: "ingestion", instructions: extractionPrompt, schema: pageSchema,
+        parts: [{ inlineData: { mimeType: "application/pdf", data: Buffer.from(pdf).toString("base64") } }],
+        maxOutputTokens: 6_000, estimatedTokens: 8_000, signal,
       });
-      text = result.text ?? "";
-    } catch (error) {
-      signal.throwIfAborted();
-      const status = error instanceof ApiError ? error.status : 0;
-      const temporary = status === 0 || status === 408 || status === 429 || status >= 500;
-      throw new IngestionError(temporary ? "GEMINI_UNAVAILABLE" : "GEMINI_REQUEST_REJECTED", temporary, retryAfterMs);
-    }
-
-    try {
-      if (!text || text.length > 100_000) throw new Error("Transcription size");
-      const { blocks } = pageSchema.parse(JSON.parse(text));
       let chars = 0;
       for (const block of blocks) {
         chars += [block.text, block.title, ...block.headers, ...block.rows.flat(), ...block.notes].join("").length;
@@ -104,7 +43,12 @@ export function createTranscriber(config: Config): Transcribe {
       }
       if (chars > 60_000) throw new Error("Transcription size");
       return blocks;
-    } catch {
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof GeminiError) {
+        throw new IngestionError(error.retry ? "GEMINI_UNAVAILABLE" : "GEMINI_REQUEST_REJECTED",
+          error.retry, error.retryAfterMs);
+      }
       throw new IngestionError("EXTRACTION_MISMATCH");
     }
   };
