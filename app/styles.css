@@ -52,6 +52,17 @@ h1, .auth-panel h2 { font-family: Georgia, serif; font-weight: 400; letter-spaci
 .library p, .account { color: var(--muted); font-size: .9rem; }
 .library li { padding-block: 10px; }
 .library a, .history a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.upload-form { display: grid; gap: 11px; margin-bottom: 24px; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+.file-label { display: grid; gap: 6px; min-width: 0; font-weight: 600; font-size: .82rem; }
+.file-label input { max-width: 100%; color: var(--muted); font-weight: 400; }
+.file-label input::file-selector-button { padding: 6px 9px; margin-right: 6px; background: var(--tint); border-radius: 5px; color: var(--ink); cursor: pointer; }
+.upload-form p, .acknowledgement { font-size: .78rem; line-height: 1.4; }
+.acknowledgement { display: flex; gap: 8px; align-items: flex-start; }
+.acknowledgement input { accent-color: var(--accent); margin-top: 2px; }
+.document { overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+.document-status { display: grid; gap: 5px; margin-top: 4px; font-size: .78rem; color: var(--muted); }
+.document-status progress { width: 100%; accent-color: var(--accent); }
+.document small.error { display: block; margin-top: 4px; }
 .conversation { padding: 32px clamp(16px, 4vw, 50px); }
 .account { text-align: right; overflow-wrap: anywhere; }
 .empty { margin: min(16vh, 125px) auto 0; max-width: 550px; text-align: center; }

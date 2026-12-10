@@ -3,16 +3,22 @@
 import { ArrowDownRight, ArrowRight, BookOpen, FileText, LogOut, MessageSquareText } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { z } from "zod";
+import { UploadForm, uploadMessage } from "./upload";
 
 const sessionSchema = z.object({ user: z.object({ name: z.string(), email: z.email() }) }).nullable();
 const documentsSchema = z.object({
   revision: z.number(),
   documents: z.array(z.object({
     id: z.string(), name: z.string(), currentVersionId: z.string().nullable(),
-    versions: z.array(z.object({ id: z.string(), status: z.string(), pageCount: z.number(), processedPages: z.number() })),
+    versions: z.array(z.object({
+      id: z.string(), status: z.enum(["processing", "ready", "failed"]),
+      pageCount: z.number(), processedPages: z.number(),
+      error: z.string().nullable(), machineTranscribed: z.boolean(),
+    })),
   })),
 });
 const historySchema = z.object({
+  revision: z.number(),
   messages: z.array(z.object({
     id: z.string(), role: z.string(), content: z.string(),
     sources: z.array(z.object({ url: z.string().startsWith("/api/documents/"), documentName: z.string(), page: z.number() })),
@@ -36,6 +42,7 @@ export default function Home() {
   const [pending, setPending] = useState(false);
   const [signup, setSignup] = useState(false);
   const [error, setError] = useState("");
+  const [libraryRefresh, setLibraryRefresh] = useState(0);
 
   useEffect(() => {
     const request = new AbortController();
@@ -50,26 +57,43 @@ export default function Home() {
   useEffect(() => {
     if (!session) return;
     const request = new AbortController();
+    let reading = false;
     async function readWorkspace() {
-      const [library, history] = await Promise.all(["documents", "messages"].map((route) =>
-        fetch(`/api/${route}`, { cache: "no-store", signal: request.signal })));
-      if (library.status === 401 || history.status === 401) {
-        setSession(null);
-        setWorkspace(null);
-        return;
+      if (reading || request.signal.aborted) return;
+      reading = true;
+      try {
+        const [library, history] = await Promise.all(["documents", "messages"].map((route) =>
+          fetch(`/api/${route}`, { cache: "no-store", signal: request.signal })));
+        if (request.signal.aborted) return;
+        if (library.status === 401 || history.status === 401) {
+          setSession(null);
+          setWorkspace(null);
+          return;
+        }
+        if (!library.ok || !history.ok) throw new Error("Workspace unavailable");
+        const parsed = {
+          library: documentsSchema.parse(await library.json()),
+          history: historySchema.parse(await history.json()),
+        };
+        if (!request.signal.aborted && parsed.library.revision === parsed.history.revision) {
+          setWorkspace(parsed);
+          setError((previous) => previous === "Your workspace could not load. Try refreshing." ? "" : previous);
+        }
+      } catch {
+        if (!request.signal.aborted) setError("Your workspace could not load. Try refreshing.");
+      } finally {
+        reading = false;
       }
-      if (!library.ok || !history.ok) throw new Error("Workspace unavailable");
-      const parsed = {
-        library: documentsSchema.parse(await library.json()),
-        history: historySchema.parse(await history.json()),
-      };
-      if (!request.signal.aborted) setWorkspace(parsed);
     }
-    readWorkspace().catch(() => {
-      if (!request.signal.aborted) setError("Your workspace could not load. Try refreshing.");
-    });
-    return () => request.abort();
-  }, [session]);
+    void readWorkspace();
+    const interval = window.setInterval(readWorkspace, 2500);
+    window.addEventListener("focus", readWorkspace);
+    return () => {
+      request.abort();
+      window.clearInterval(interval);
+      window.removeEventListener("focus", readWorkspace);
+    };
+  }, [session, libraryRefresh]);
 
   async function authenticate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -130,11 +154,24 @@ export default function Home() {
         <main className="workspace">
           <aside className="library">
             <h2><FileText size={18} aria-hidden="true" /> Documents</h2>
+            <UploadForm onUploaded={() => setLibraryRefresh((value) => value + 1)} />
             {!workspace ? <p>{error ? "Library unavailable." : "Loading documents…"}</p>
               : workspace.library.documents.length === 0 ? <p>No documents in your library.</p>
                 : <ul>{workspace.library.documents.map((doc) => {
                   const current = doc.versions.find((version) => version.id === doc.currentVersionId && version.status === "ready");
-                  return <li key={doc.id}>{current ? <a href={`/api/documents/${encodeURIComponent(doc.id)}/versions/${encodeURIComponent(current.id)}/file`} target="_blank" rel="noreferrer">{doc.name}</a> : doc.name}</li>;
+                  const version = current ?? doc.versions.at(-1);
+                  return <li key={doc.id} className="document">
+                    {current ? <a href={`/api/documents/${encodeURIComponent(doc.id)}/versions/${encodeURIComponent(current.id)}/file`} target="_blank" rel="noreferrer">{doc.name}</a> : doc.name}
+                    {version?.status === "processing" && <div className="document-status">
+                      <span>Processing · {version.processedPages} of {version.pageCount} pages</span>
+                      <progress value={version.processedPages} max={version.pageCount} aria-label={`Processing ${doc.name}`} />
+                    </div>}
+                    {version?.status === "failed" && <small className="error">Failed. {uploadMessage(version.error)}</small>}
+                    {version?.status === "ready" && <small className="document-status">
+                      Ready · {version.pageCount} {version.pageCount === 1 ? "page" : "pages"}
+                      {version.machineTranscribed && <span>Includes machine-transcribed pages. Check the PDF against extracted text.</span>}
+                    </small>}
+                  </li>;
                 })}</ul>}
           </aside>
           <section className="conversation">
@@ -152,7 +189,7 @@ export default function Home() {
               <div className="empty">
                 <span className="empty-icon"><MessageSquareText aria-hidden="true" size={25} /></span>
                 <h1>Your document workspace</h1>
-                <p>PDF uploads and chat are coming in the next milestones.</p>
+                <p>Upload a PDF to your library and follow its processing progress here. Chat is coming in the next milestone.</p>
               </div>
             )}
           </section>

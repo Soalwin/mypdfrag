@@ -7,6 +7,7 @@ import { createAuth } from "./auth";
 import type { Config } from "./config";
 import type { Database } from "./db";
 import { citations, chunks, documents, documentVersions, jobs, messages, userState } from "./db/schema";
+import { mountUpload } from "./ingestion/upload";
 
 const historyQuery = z.object({
   after: z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0),
@@ -64,6 +65,7 @@ export function createApp(db: Database, config: Config) {
           status: documentVersions.status,
           pageCount: documentVersions.pageCount,
           error: documentVersions.error,
+          machineTranscribed: documentVersions.machineTranscribed,
         },
         processedPages: jobs.processedPages,
       }).from(documents)
@@ -80,13 +82,17 @@ export function createApp(db: Database, config: Config) {
       }>();
       for (const { id, name, currentVersionId, version, processedPages } of owned) {
         const entry = grouped.get(id) ?? { id, name, currentVersionId, versions: [] };
-        if (version) entry.versions.push({ ...version, processedPages: processedPages ?? 0 });
+        if (version) entry.versions.push({
+          ...version, processedPages: processedPages ?? (version.status === "ready" ? version.pageCount : 0),
+        });
         grouped.set(id, entry);
       }
       return { revision: state?.corpusRevision ?? 0, documents: [...grouped.values()] };
     });
     res.json(result);
   });
+
+  mountUpload(protectedApi, db);
 
   protectedApi.get("/documents/:id/versions/:versionId/file", async (req, res) => {
     const [version] = await db.select({ file: documentVersions.file }).from(documentVersions)

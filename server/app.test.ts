@@ -27,6 +27,11 @@ beforeAll(async () => {
     BETTER_AUTH_URL: origin,
     EXPRESS_PORT: 4000,
     DATA_DIR: "./data",
+    GEMINI_API_KEY: "fixture-only",
+    GEMINI_MODEL: "gemini-3.8-flash",
+    GEMINI_RPM: 6,
+    GEMINI_TPM: 60_000,
+    GEMINI_TIMEOUT_MS: 30_000,
   });
   alice = request.agent(app);
   bob = request.agent(app);

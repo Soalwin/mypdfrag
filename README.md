@@ -1,19 +1,19 @@
 # Document Chat
 
-This first milestone implements email/password accounts, a private workspace, and the database and API foundation for the local Chat With Your Documents prototype. It can list saved documents and current chat history and serve current PDFs with ownership checks. PDF uploads, document replacement and deletion, and answer generation are pending.
+Document Chat is a local, single-instance prototype. Sign up, upload PDF files to a private library, watch page-by-page ingestion progress, and open the original PDFs after processing. The server prepares searchable text and embeddings for the upcoming chat milestone.
 
 ## Run locally
 
-Use Node.js 22.14.0. Run `npm ci`, then copy `.env.example` to `.env`. Generate a random secret and put it in `BETTER_AUTH_SECRET` in that local file.
+Use Node.js 22.14.0. Run `npm ci`, then copy `.env.example` to `.env` if you are setting up the workspace for the first time. Set `BETTER_AUTH_SECRET` to a random secret and put your Google AI Studio key in `GEMINI_API_KEY`. The tested model is `gemini-3.5-flash-lite`. Set `GEMINI_RPM` and `GEMINI_TPM` for your project and keep credentials in the ignored `.env`.
 
 ```sh
 node --input-type=module -e "import { randomBytes } from 'node:crypto'; console.log(randomBytes(32).toString('hex'))"
 npm run dev
 ```
 
-After configuring the secret, `npm run dev` starts both services. Open <http://localhost:3000> and create an account. Use the exact origin configured in `BETTER_AUTH_URL`.
+Once configured, `npm run dev` starts both services. Open <http://localhost:3000> and create an account. Use the exact origin configured in `BETTER_AUTH_URL`. The first nonblank PDF may take longer to process while the local embedding model downloads to `.model-cache/`.
 
-Run `npm run check` for strict TypeScript checks and `npm test` for integration tests against an in-memory PGlite database. Run `npm run build` and `npm start` to exercise the production Next.js build locally.
+Run `npm run check` for strict TypeScript checks and `npm test` for integration tests against isolated PGlite databases. The recovery test closes and reopens a temporary on-disk database. Run `npm run build` and `npm start` to exercise the production Next.js build locally.
 
 ## Architecture
 
@@ -22,8 +22,15 @@ Run `npm run check` for strict TypeScript checks and `npm test` for integration 
 - Document reads join through the signed-in owner and require a current, ready version to serve a PDF. Chat history is scoped to the owner and current corpus revision. The database enforces that a document's current version belongs to it.
 - Account endpoints use secure cookies when the configured origin uses HTTPS. Mutations require the configured origin. The local demo applies a shared loopback rate limit to account attempts.
 
+## PDF ingestion
+
+- Uploads require a non-confidential acknowledgement. The server validates the multipart payload, PDF signature, file size, page count, and parseability before creating a document, version, and job in one transaction. Limits are 25 MiB and 300 pages per PDF, 10 documents and 250 MiB per account, and one active ingestion per account.
+- Express polls for due work and processes one job at a time. It checkpoints each page with its chunks and renews the lease while working. An expired lease can resume at the next uncommitted page. Transient provider errors retry at most three job attempts, with backoff and the longer provider delay when supplied. A failed version stays unavailable.
+- A bounded worker thread runs PDF validation, page extraction, and single-page PDF extraction. Ordinary pages use unpdf. Pages flagged as scanned or complex go to Gemini, which returns structured prose and table blocks. Local text is used to check numeric values and recognizable row and column labels. The UI labels files with machine-transcribed pages.
+- Chunks repeat table context where identifiable and use the pinned `Xenova/bge-small-en-v1.5` tokenizer. Stored embeddings use quantized CPU inference, CLS pooling, and L2 normalization at 384 dimensions. Changing the model, its revision, or its representation requires reindexing affected documents before using them for retrieval.
+
+Use non-confidential demo files. Gemini receives complete single pages when the local extractor flags them as complex or scanned. Layout detection and transcription are heuristic, and scanned pages may lack local text for comparison. Review the original PDF when verifying an extracted value.
+
 ## Remaining work
 
-The next milestone adds validated PDF ingestion, resumable jobs and local embeddings. Retrieval, citation verification, lifecycle concurrency, and the demo evaluation follow. Before implementing Gemini calls, verify a configurable model with the actual project key for PDF input and structured output, then set request limits from the project's quotas. The credential and model fields are reserved in `.env.example`.
-
-Use only non-confidential PDFs for the demo once ingestion is available. Complex pages and selected evidence will be sent to Google. Password reset and email verification are currently unavailable. The local prototype is designed for single-instance use.
+The next milestone adds hybrid retrieval, grounded answer generation, citation verification, and a source panel. Document replacement, deletion, and stale-answer handling follow. Duplicate filenames currently return a confirmation-required response. Password reset and email verification are outside the current prototype.

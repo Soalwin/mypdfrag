@@ -1,9 +1,10 @@
 import { sql } from "drizzle-orm";
 import {
-  bigint, check, customType, foreignKey, index, integer, pgTable, text, timestamp,
+  bigint, boolean, check, customType, foreignKey, index, integer, jsonb, pgTable, text, timestamp,
   unique, uniqueIndex, vector, type PgTableExtraConfigValue,
 } from "drizzle-orm/pg-core";
 import { user } from "./auth-schema";
+import type { TableContext } from "../ingestion/chunks";
 
 export * from "./auth-schema";
 
@@ -43,6 +44,8 @@ export const documentVersions = pgTable("document_versions", {
   pageCount: integer("page_count").notNull(),
   fileSize: integer("file_size").notNull(),
   checksum: text("checksum").notNull(),
+  embeddingVersion: text("embedding_version"),
+  machineTranscribed: boolean("machine_transcribed").notNull().default(false),
   createdAt: createdAt(),
 }, (table) => [
   unique("versions_document_id_key").on(table.documentId, table.id),
@@ -102,6 +105,7 @@ export const jobs = pgTable("jobs", {
   leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
   leaseToken: text("lease_token"),
   processedPages: integer("processed_pages").notNull().default(0),
+  tableContext: jsonb("table_context").$type<TableContext>(),
   lastError: text("last_error"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
