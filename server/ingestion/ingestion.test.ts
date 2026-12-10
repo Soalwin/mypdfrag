@@ -101,7 +101,7 @@ describe("PDF ingestion", () => {
     await upload(owner, Buffer.alloc(25 * 1024 * 1024 + 1), "oversized.pdf").expect(413, { code: "PDF_TOO_LARGE" });
 
     const { body: accepted } = await upload(owner, file, "Harbor.pdf").expect(202);
-    await upload(owner, file, "Harbor.pdf").expect(409, { code: "REPLACEMENT_REQUIRED" });
+    await upload(owner, file, "Harbor.pdf").expect(409, { code: "REPLACEMENT_REQUIRED", documentId: accepted.documentId });
     await upload(owner, file, "Second.pdf").expect(429, { code: "INGESTION_ACTIVE" });
     const url = `/api/documents/${accepted.documentId}/versions/${accepted.versionId}/file`;
     await owner.get(url).expect(404);

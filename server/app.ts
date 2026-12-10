@@ -10,6 +10,7 @@ import { citations, chunks, documents, documentVersions, jobs, messages, userSta
 import { mountUpload } from "./ingestion/upload";
 import { mountChat, type ChatDependencies } from "./chat/route";
 import { readyOwned, sourceFields, sourceLink } from "./chat/retrieval";
+import { mountDeletion } from "./documents/lifecycle";
 
 const historyQuery = z.object({
   after: z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0),
@@ -18,7 +19,8 @@ const historyQuery = z.object({
 }).refine(({ latest, after }) => latest === "false" || after === 0);
 const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export function createApp(db: Database, config: Config, chat?: ChatDependencies) {
+export function createApp(db: Database, config: Config, chat?: ChatDependencies,
+  cancelIngestion?: (versionIds: string[]) => void) {
   const app = express();
   const auth = createAuth(db, config);
   app.disable("x-powered-by");
@@ -97,6 +99,7 @@ export function createApp(db: Database, config: Config, chat?: ChatDependencies)
   });
 
   mountUpload(protectedApi, db);
+  mountDeletion(protectedApi, db, cancelIngestion);
   if (chat) mountChat(protectedApi, db, chat);
 
   protectedApi.get("/documents/:id/versions/:versionId/file", async (req, res) => {
@@ -164,14 +167,15 @@ export function createApp(db: Database, config: Config, chat?: ChatDependencies)
   });
   protectedApi.use((_req, res) => { res.status(404).json({ code: "NOT_FOUND" }); });
   app.use("/api", protectedApi);
-  const handleError: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
+  const handleError: ErrorRequestHandler = (error: unknown, req, res, _next) => {
     if (res.headersSent) {
       res.destroy();
       return;
     }
     const status = typeof error === "object" && error && "status" in error ? error.status : undefined;
     if (status === 413 || status === 400 || status === 415) {
-      res.status(status === 413 ? 413 : 422).json({ code: "INVALID_QUESTION" });
+      res.status(status === 413 ? 413 : 422)
+        .json({ code: req.method === "DELETE" ? "INVALID_REQUEST" : "INVALID_QUESTION" });
     } else {
       res.status(500).json({ code: "INTERNAL_ERROR" });
     }

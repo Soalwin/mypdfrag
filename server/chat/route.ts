@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Database } from "../db";
 import { chunks, citations, documents, documentVersions, messages, session, userState } from "../db/schema";
 import { GeminiError, type GenerateJson } from "../gemini";
+import { lockCorpus } from "../documents/lifecycle";
 import { queryPrefix, type Embedder } from "../ingestion/embeddings";
 import { answerQuestion, refusal, rewriteQuestion } from "./answer";
 import { readyOwned, retrieve, sourceFields, sourceLink } from "./retrieval";
@@ -90,7 +91,7 @@ export function mountChat(router: Router, db: Database, dependencies: ChatDepend
       const text = verified.map(({ text }) => text);
       const result = await db.transaction(async (tx) => {
         deadline.throwIfAborted();
-        const [state] = await tx.select().from(userState).where(eq(userState.userId, userId)).for("update");
+        const [state] = await lockCorpus(tx, userId);
         const [authenticated] = await tx.select({ id: session.id }).from(session).where(and(
           eq(session.id, sessionId), eq(session.userId, userId), gt(session.expiresAt, new Date()),
         )).for("share");

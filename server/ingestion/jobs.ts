@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { and, asc, eq, gt, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, lte, ne, or, sql } from "drizzle-orm";
 import type { Database } from "../db";
-import { chunks, documents, documentVersions, jobs, userState } from "../db/schema";
+import { chunks, documents, documentVersions, jobs } from "../db/schema";
+import { advanceCorpus, lockCorpus } from "../documents/lifecycle";
 import { chunkPage, type TableContext } from "./chunks";
 import { embeddingVersion, type Embedder } from "./embeddings";
 import { IngestionError } from "./errors";
@@ -58,11 +59,13 @@ export async function checkpointPage(
   return db.transaction(async (tx) => {
     const finalPage = page === claim.pageCount;
     if (finalPage) {
-      const [state] = await tx.select().from(userState).where(eq(userState.userId, claim.userId)).for("update");
+      const [state] = await lockCorpus(tx, claim.userId);
       if (!state) return false;
     }
     const now = new Date();
-    const [live] = await tx.select({ progress: jobs.processedPages }).from(jobs)
+    const [live] = await tx.select({
+      progress: jobs.processedPages, versionNumber: documentVersions.versionNumber,
+    }).from(jobs)
       .innerJoin(documentVersions, eq(jobs.versionId, documentVersions.id))
       .where(and(ownsJob(claim.job.id, claim.token, now), eq(documentVersions.status, "processing")))
       .for("update", { of: jobs });
@@ -88,10 +91,14 @@ export async function checkpointPage(
       }).where(eq(documentVersions.id, claim.job.versionId));
     }
     if (finalPage) {
+      const replacement = live.versionNumber > 1;
+      await advanceCorpus(tx, claim.userId, replacement);
       await tx.update(documents).set({ currentVersionId: claim.job.versionId, updatedAt: now })
         .where(and(eq(documents.id, claim.documentId), eq(documents.userId, claim.userId)));
-      await tx.update(userState).set({ corpusRevision: sql`${userState.corpusRevision} + 1` })
-        .where(eq(userState.userId, claim.userId));
+      if (replacement) {
+        await tx.delete(documentVersions).where(and(eq(documentVersions.documentId, claim.documentId),
+          ne(documentVersions.id, claim.job.versionId)));
+      }
     }
     return true;
   });
@@ -115,10 +122,15 @@ async function finishFailure(db: Database, claim: Claim, error: IngestionError, 
   });
 }
 
-type Dependencies = { loadEmbedder: () => Promise<Embedder>; transcribe: Transcribe };
+type Dependencies = {
+  loadEmbedder: () => Promise<Embedder>;
+  transcribe: Transcribe;
+  activeJobs?: Map<string, AbortController>;
+};
 
 async function processJob(db: Database, claim: Claim, dependencies: Dependencies, stop: AbortSignal) {
   const lost = new AbortController();
+  dependencies.activeJobs?.set(claim.job.versionId, lost);
   const signal = AbortSignal.any([stop, lost.signal]);
   const heartbeat = setInterval(() => {
     const now = new Date();
@@ -169,6 +181,7 @@ async function processJob(db: Database, claim: Claim, dependencies: Dependencies
     await finishFailure(db, claim, error instanceof IngestionError ? error : new IngestionError("INGESTION_FAILED"), stop.aborted);
   } finally {
     clearInterval(heartbeat);
+    dependencies.activeJobs?.delete(claim.job.versionId);
   }
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowUp, ExternalLink, MessageSquareText, X } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { z } from "zod";
 
 const sourceSchema = z.object({
@@ -10,7 +10,7 @@ const sourceSchema = z.object({
   url: z.string().regex(/^\/api\/documents\/[^/#?]+\/versions\/[^/#?]+\/file#page=[1-9]\d*$/u),
 });
 export const historySchema = z.object({
-  revision: z.number(),
+  revision: z.number().int().nonnegative(),
   messages: z.array(z.object({
     id: z.string(), role: z.enum(["user", "assistant"]), content: z.string(), sequence: z.number(),
     claims: z.array(z.string()).nullable(), sources: z.array(sourceSchema),
@@ -20,11 +20,12 @@ export type History = z.infer<typeof historySchema>;
 type Source = z.infer<typeof sourceSchema>;
 
 export function Conversation({
-  history, hasReady, onExchange, onChanged, onUnauthorized,
+  history, hasReady, request, onExchange, onChanged, onUnauthorized,
 }: {
   history?: History;
   hasReady: boolean;
-  onExchange: (exchange: History) => void;
+  request: RefObject<AbortController | null>;
+  onExchange: (exchange: History) => boolean;
   onChanged: () => void;
   onUnauthorized: () => void;
 }) {
@@ -32,13 +33,12 @@ export function Conversation({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [source, setSource] = useState<{ revision: number; messageId: string; index: number; citation: Source } | null>(null);
-  const request = useRef<AbortController | null>(null);
   const tail = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
   const revision = history?.revision;
   const lastSequence = history?.messages.at(-1)?.sequence;
   const citation = source?.revision === revision ? source?.citation : null;
-  useEffect(() => () => request.current?.abort(), [revision]);
+  useEffect(() => () => request.current?.abort(), [revision, request]);
   useEffect(() => { if (lastSequence || busy) tail.current?.scrollIntoView({ block: "nearest" }); }, [lastSequence, busy]);
   useEffect(() => { if (citation) panel.current?.focus(); }, [citation]);
 
@@ -69,13 +69,12 @@ export function Conversation({
       } else {
         const exchange = historySchema.parse(await response.json());
         if (running.signal.aborted) return;
-        onExchange(exchange);
-        setQuestion("");
+        if (onExchange(exchange)) setQuestion("");
       }
     } catch {
       if (!running.signal.aborted) setError("The answer service is unavailable right now. Try again in a moment.");
     } finally {
-      request.current = null;
+      if (request.current === running) request.current = null;
       setBusy(false);
     }
   }

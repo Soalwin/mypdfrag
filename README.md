@@ -38,6 +38,12 @@ Use non-confidential demo files. Gemini receives complete single pages when the 
 - Gemini receives the question and selected excerpts. The server checks that quotes occur in those excerpts, checks numeric values and common units, then asks Gemini to verify each claim against only its cited quotes. The server refuses when evidence is insufficient and reports service failures separately. The project quota must allow two calls per supported standalone answer and up to three when a follow-up needs rewriting. Ingestion shares the same quota and leaves capacity for chat.
 - The server checks the session, corpus revision, and source versions again before committing an exchange. A change during verification can return `DOCUMENTS_CHANGED`. Retrieval and verification can still miss evidence or conflicts, and the app does not promise complete counts or whole-corpus summaries.
 
+## Replace or delete a PDF
+
+- Use **Replace** beside a document, or choose the replacement prompted by a duplicate filename upload. The library keeps its original document name. A failed replacement leaves the current PDF and chat available. A successful replacement makes the new PDF active, removes old versions, and clears all chat history for the account.
+- Use **Delete** and confirm to remove a PDF, all versions, and all chat history for the account. Deletion cancels in-progress indexing where possible. It removes records from active application storage. Database pages, backups, prior downloads, and provider retention are outside that deletion.
+- Workspace tabs exchange corpus revisions and refresh on focus and during polling. Answers that finish against an older revision are discarded. A response or PDF page already delivered to another tab cannot be recalled before that tab learns about the change.
+
 ## Remaining work
 
-The next milestone adds document replacement and deletion, with chat invalidation and synchronization across tabs. Duplicate filenames currently return a confirmation-required response. Password reset and email verification are outside the current prototype.
+The next milestone covers focused security and lifecycle evaluation, UI polish, and the final demo. Password reset and email verification are outside the current prototype.

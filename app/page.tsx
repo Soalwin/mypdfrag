@@ -1,23 +1,13 @@
 "use client";
 
-import { ArrowDownRight, ArrowRight, BookOpen, FileText, LogOut } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { ArrowDownRight, ArrowRight, BookOpen, LogOut } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { z } from "zod";
-import { UploadForm, uploadMessage } from "./upload";
+import { Library, documentsSchema } from "./library";
 import { Conversation, historySchema } from "./chat";
 
-const sessionSchema = z.object({ user: z.object({ name: z.string(), email: z.email() }) }).nullable();
-const documentsSchema = z.object({
-  revision: z.number(),
-  documents: z.array(z.object({
-    id: z.string(), name: z.string(), currentVersionId: z.string().nullable(),
-    versions: z.array(z.object({
-      id: z.string(), status: z.enum(["processing", "ready", "failed"]),
-      pageCount: z.number(), processedPages: z.number(),
-      error: z.string().nullable(), machineTranscribed: z.boolean(),
-    })),
-  })),
-});
+const sessionSchema = z.object({ user: z.object({ id: z.string(), name: z.string(), email: z.email() }) }).nullable();
+const revisionUpdate = z.object({ owner: z.string(), revision: z.number().int().nonnegative() });
 type Session = z.infer<typeof sessionSchema>;
 type Workspace = { library: z.infer<typeof documentsSchema>; history: z.infer<typeof historySchema> };
 
@@ -36,6 +26,50 @@ export default function Home() {
   const [signup, setSignup] = useState(false);
   const [error, setError] = useState("");
   const [libraryRefresh, setLibraryRefresh] = useState(0);
+  const knownRevision = useRef<z.infer<typeof revisionUpdate> | null>(null);
+  const chatRequest = useRef<AbortController | null>(null);
+  const channel = useRef<BroadcastChannel | null>(null);
+  const owner = session?.user.id;
+  const refresh = useCallback(() => setLibraryRefresh((value) => value + 1), []);
+  const clearSession = useCallback(() => {
+    knownRevision.current = null;
+    chatRequest.current?.abort();
+    setWorkspace(null);
+    setSession(null);
+  }, []);
+
+  const observeRevision = useCallback((revision: number, announce: boolean) => {
+    if (!owner) return false;
+    const previous = knownRevision.current?.owner === owner ? knownRevision.current.revision : -1;
+    if (revision < previous) return false;
+    if (revision > previous) {
+      const update = { owner, revision };
+      knownRevision.current = update;
+      if (previous >= 0) {
+        chatRequest.current?.abort();
+        setWorkspace((current) => current && current.history.revision < revision
+          ? { ...current, history: { revision, messages: [] } } : current);
+      }
+      if (announce && previous >= 0) channel.current?.postMessage(update);
+    }
+    return true;
+  }, [owner]);
+
+  useEffect(() => {
+    if (!owner || typeof BroadcastChannel === "undefined") return;
+    const broadcast = new BroadcastChannel("document-chat-revision");
+    channel.current = broadcast;
+    broadcast.onmessage = (event: MessageEvent<unknown>) => {
+      const parsed = revisionUpdate.safeParse(event.data);
+      if (!parsed.success || parsed.data.owner !== owner ||
+        (knownRevision.current?.revision ?? -1) >= parsed.data.revision) return;
+      if (observeRevision(parsed.data.revision, false)) refresh();
+    };
+    return () => {
+      channel.current = null;
+      broadcast.close();
+    };
+  }, [owner, observeRevision, refresh]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -48,7 +82,7 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (!session) return;
+    if (!owner) return;
     const request = new AbortController();
     let reading = false;
     async function readWorkspace() {
@@ -59,8 +93,7 @@ export default function Home() {
           fetch(`/api/${route}`, { cache: "no-store", signal: request.signal })));
         if (request.signal.aborted) return;
         if (library.status === 401 || history.status === 401) {
-          setSession(null);
-          setWorkspace(null);
+          clearSession();
           return;
         }
         if (!library.ok || !history.ok) throw new Error("Workspace unavailable");
@@ -68,7 +101,9 @@ export default function Home() {
           library: documentsSchema.parse(await library.json()),
           history: historySchema.parse(await history.json()),
         };
-        if (!request.signal.aborted && parsed.library.revision === parsed.history.revision) {
+        if (request.signal.aborted) return;
+        const latest = Math.max(parsed.library.revision, parsed.history.revision);
+        if (observeRevision(latest, true) && parsed.library.revision === parsed.history.revision) {
           setWorkspace((previous) => {
             if (previous && previous.history.revision > parsed.history.revision) return previous;
             if (previous?.history.revision === parsed.history.revision &&
@@ -93,7 +128,7 @@ export default function Home() {
       window.clearInterval(interval);
       window.removeEventListener("focus", readWorkspace);
     };
-  }, [session, libraryRefresh]);
+  }, [owner, libraryRefresh, observeRevision, clearSession]);
 
   async function authenticate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -132,8 +167,7 @@ export default function Home() {
     try {
       const response = await fetch("/api/auth/sign-out", { method: "POST" });
       if (!response.ok) throw new Error("Sign-out failed");
-      setWorkspace(null);
-      setSession(null);
+      clearSession();
       setSignup(false);
     } catch {
       setError("You couldn’t be signed out. Try again.");
@@ -152,44 +186,31 @@ export default function Home() {
       </header>
       {loading ? <main className="loading" role="status">Opening workspace…</main> : session ? (
         <main className="workspace">
-          <aside className="library">
-            <h2><FileText size={18} aria-hidden="true" /> Documents</h2>
-            <UploadForm onUploaded={() => setLibraryRefresh((value) => value + 1)} />
-            {!workspace ? <p>{error ? "Library unavailable." : "Loading documents…"}</p>
-              : workspace.library.documents.length === 0 ? <p>No documents in your library.</p>
-                : <ul>{workspace.library.documents.map((doc) => {
-                  const current = doc.versions.find((version) => version.id === doc.currentVersionId && version.status === "ready");
-                  const version = current ?? doc.versions.at(-1);
-                  return <li key={doc.id} className="document">
-                    {current ? <a href={`/api/documents/${encodeURIComponent(doc.id)}/versions/${encodeURIComponent(current.id)}/file`} target="_blank" rel="noreferrer">{doc.name}</a> : doc.name}
-                    {version?.status === "processing" && <div className="document-status">
-                      <span>Processing · {version.processedPages} of {version.pageCount} pages</span>
-                      <progress value={version.processedPages} max={version.pageCount} aria-label={`Processing ${doc.name}`} />
-                    </div>}
-                    {version?.status === "failed" && <small className="error">Failed. {uploadMessage(version.error)}</small>}
-                    {version?.status === "ready" && <small className="document-status">
-                      Ready · {version.pageCount} {version.pageCount === 1 ? "page" : "pages"}
-                      {version.machineTranscribed && <span>Includes machine-transcribed pages. Check the PDF against extracted text.</span>}
-                    </small>}
-                  </li>;
-                })}</ul>}
-          </aside>
+          <Library data={workspace?.library} unavailable={!!error} onMutating={() => chatRequest.current?.abort()}
+            onUploaded={refresh} onDeleted={(documentId, revision) => {
+              observeRevision(revision, true);
+              setWorkspace((previous) => previous ? { ...previous, library: {
+                ...previous.library, documents: previous.library.documents.filter((doc) => doc.id !== documentId),
+              } } : previous);
+              refresh();
+            }} />
           <section className="conversation">
             <div className="account">{session.user.email}</div>
             {error && <p className="error" role="alert">{error}</p>}
-            <Conversation history={workspace?.history}
+            <Conversation history={workspace?.history} request={chatRequest}
               hasReady={!!workspace?.library.documents.some((doc) =>
                 doc.versions.some(({ id, status }) => id === doc.currentVersionId && status === "ready"))}
               onExchange={(exchange) => {
+                if (!observeRevision(exchange.revision, true)) return false;
                 setWorkspace((previous) => {
                   if (!previous || previous.history.revision !== exchange.revision) return previous;
                   const byId = new Map([...previous.history.messages, ...exchange.messages].map((message) => [message.id, message]));
                   const messages = [...byId.values()].sort((first, second) => first.sequence - second.sequence).slice(-50);
                   return { ...previous, history: { revision: exchange.revision, messages } };
                 });
+                return true;
               }}
-              onChanged={() => setLibraryRefresh((value) => value + 1)}
-              onUnauthorized={() => { setWorkspace(null); setSession(null); }} />
+              onChanged={refresh} onUnauthorized={clearSession} />
           </section>
         </main>
       ) : (

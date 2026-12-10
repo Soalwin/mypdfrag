@@ -14,7 +14,10 @@ async function main() {
   const { db, close } = await openDatabase(config.DATA_DIR);
   const generate = createGemini(config);
   const loadEmbedder = createEmbedder("./.model-cache");
-  const server = createApp(db, config, { generate, loadEmbedder }).listen(config.EXPRESS_PORT, "127.0.0.1");
+  const activeJobs = new Map<string, AbortController>();
+  const server = createApp(db, config, { generate, loadEmbedder }, (versions) => {
+    for (const version of versions) activeJobs.get(version)?.abort();
+  }).listen(config.EXPRESS_PORT, "127.0.0.1");
   server.requestTimeout = 55_000;
   try {
     await once(server, "listening");
@@ -26,6 +29,7 @@ async function main() {
   const stopIngestion = startIngestion(db, {
     loadEmbedder,
     transcribe: createTranscriber(generate),
+    activeJobs,
   });
 
   let stopping = false;
