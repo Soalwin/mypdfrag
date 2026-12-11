@@ -44,6 +44,21 @@ Use non-confidential demo files. Gemini receives complete single pages when the 
 - Use **Delete** and confirm to remove a PDF, all versions, and all chat history for the account. Deletion cancels in-progress indexing where possible. It removes records from active application storage. Database pages, backups, prior downloads, and provider retention are outside that deletion.
 - Workspace tabs exchange corpus revisions and refresh on focus and during polling. Answers that finish against an older revision are discarded. A response or PDF page already delivered to another tab cannot be recalled before that tab learns about the change.
 
-## Remaining work
+## Decisions and trade-offs
 
-The next milestone covers focused security and lifecycle evaluation, UI polish, and the final demo. Password reset and email verification are outside the current prototype.
+- We extract text locally when we can and use Gemini for scans and complex layouts. This keeps routine uploads simpler, while harder pages can take longer and depend on an external service.
+- We ask for page-level evidence before showing an answer. That makes answers easier to check, but it can also mean waiting longer or getting no answer when the app misses a relevant passage.
+- We chose a single local instance to keep setup simple. One ingestion job runs at a time, so a large PDF can make later uploads wait.
+
+## What we left out and why
+
+- We left password reset, email verification, and multi-instance hosting out of the prototype to focus on the core workflow of uploading a PDF, asking a question, and checking the source.
+- We left out whole-library summaries and exhaustive counts because the app retrieves selected passages. Those features would need a way to check that every relevant page was considered.
+
+## Biggest product risks
+
+- **Trust in answers.** A tricky layout can lead to a misread value, and search can miss a page that would change the answer. A citation makes the answer easier to check, but readers can still put too much trust in it.
+- **Privacy.** The library is private to the signed-in user, but Gemini receives full pages for some uploads and selected excerpts during chat. Users could assume that running locally means every page stays on their machine.
+- **Availability.** Transcription and chat share the Gemini project's quota. A provider outage or rate limit can delay uploads and interrupt answers.
+
+
