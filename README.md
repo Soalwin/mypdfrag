@@ -4,7 +4,7 @@ Document Chat is a local, single-instance prototype. Upload PDFs to a private li
 
 ## Run locally
 
-Use Node.js 22.14.0. Run `npm ci`, then copy `.env.example` to `.env` if you are setting up the workspace for the first time. Set `BETTER_AUTH_SECRET` to a random secret and put your Google AI Studio key in `GEMINI_API_KEY` in the ignored `.env`. The tested model is `gemini-3.5-flash-lite`.
+Use Node.js 22.14.0. Run `npm ci`, then copy `.env.example` to `.env` if you are setting up the workspace for the first time. Set `BETTER_AUTH_SECRET` to a random secret(atleast 32 characters long or longer) and put your Google AI Studio key in `GEMINI_API_KEY` in the ignored `.env`. The tested model is `gemini-3.5-flash-lite`.
 
 ```sh
 node --input-type=module -e "import { randomBytes } from 'node:crypto'; console.log(randomBytes(32).toString('hex'))"
