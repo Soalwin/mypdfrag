@@ -59,7 +59,7 @@ const numbers = (value: string) => [...value.matchAll(numberPattern)].map(([toke
   token.replace(/\s+(?=[%‰])/gu, "").replace(/−/gu, "-"));
 const signature = (tokens: string[]) => JSON.stringify(tokens);
 const normalizeText = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim();
-const rowLabels = (row: string[]) => row.map((cell) => normalizeText(cell.replace(numberPattern, "")));
+const normalizeLabel = (value: string) => normalizeText(value.replace(numberPattern, ""));
 
 export function matchesLocalPage(local: LocalPage, blocks: Block[]): boolean {
   const output = blocks.flatMap((block) => block.kind === "prose" ? block.text.split("\n").map((line) => [line])
@@ -82,15 +82,15 @@ export function matchesLocalPage(local: LocalPage, blocks: Block[]): boolean {
     const tokens = numbers(row.join(" "));
     if (row.length < 2) continue;
     if (tokens.length === 0 && !tableWidths.has(row.length)) continue;
-    const labels = rowLabels(row);
+    const labels = row.map(normalizeLabel);
     const matchingRow = output.some((candidate) => {
       if (signature(numbers(candidate.join(" "))) !== signature(tokens)) return false;
       if (candidate.length !== row.length) {
-        const line = normalizeText(candidate.join(" "));
+        const line = normalizeLabel(candidate.join(" "));
         return !tableWidths.has(row.length) && labels.every((label) => line.includes(label));
       }
       return candidate.every((cell, col) =>
-        signature(numbers(cell)) === signature(numbers(row[col])) && normalizeText(cell.replace(numberPattern, "")) === labels[col]);
+        signature(numbers(cell)) === signature(numbers(row[col])) && normalizeLabel(cell) === labels[col]);
     });
     if (!matchingRow) return false;
   }

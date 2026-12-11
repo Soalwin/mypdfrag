@@ -274,6 +274,17 @@ describe("PDF ingestion", () => {
     expect(matchesLocalPage(local, [{ ...block, text: block.text.replace("Page 3", "Page 4") }])).toBe(false);
   });
 
+  it("accepts prose that puts a heading and its date range on the same line", () => {
+    const rows = [["Project lead", "May 2022 - Present"], ["Research intern", "July 2020 - April 2022"]];
+    const text = rows.map((row) => row.join(" ")).join("\n");
+    const local = { text, rows, mode: "complex" as const };
+    const block: Block = { kind: "prose", text, title: "", headers: [], rows: [], notes: [] };
+
+    expect(matchesLocalPage(local, [block])).toBe(true);
+    expect(matchesLocalPage(local, [{ ...block, text: text.replace("July 2020", "July 2021") }])).toBe(false);
+    expect(matchesLocalPage(local, [{ ...block, text: text.replace("Research intern", "Research assistant") }])).toBe(false);
+  });
+
   it("repeats table context across continued pages and splits oversized rows", () => {
     const first = chunkPage([table], count, null);
     const long = Array.from({ length: 1000 }, () => "sample").join(" ");
