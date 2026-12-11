@@ -153,7 +153,7 @@ async function processJob(db: Database, claim: Claim, dependencies: Dependencies
         const local = await pdf.extract(page);
         const method = local.mode === "scanned" ? "gemini-scanned" : local.mode === "complex" ? "gemini-layout" : "local";
         const blocks = local.mode === "blank" ? [] : local.mode === "local"
-          ? [{ kind: "prose" as const, text: local.text, title: "", headers: [], rows: [], notes: [] }]
+          ? local.blocks ?? [{ kind: "prose" as const, text: local.text, title: "", headers: [], rows: [], notes: [] }]
           : await extractComplexPage(local, await pdf.split(page), dependencies.transcribe, signal);
         const indexed: PageChunk[] = [];
         if (blocks.length) {
@@ -171,7 +171,7 @@ async function processJob(db: Database, claim: Claim, dependencies: Dependencies
           continuation = null;
         }
         signal.throwIfAborted();
-        if (!await checkpointPage(db, claim, page, indexed, continuation, local.mode === "scanned")) return;
+        if (!await checkpointPage(db, claim, page, indexed, continuation, method !== "local")) return;
       }
     } finally {
       await pdf.close();

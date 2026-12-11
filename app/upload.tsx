@@ -21,6 +21,8 @@ const errorMessages: Record<string, string> = {
   STORAGE_LIMIT: "Your library has reached 10 documents or 250 MB.",
   GEMINI_UNAVAILABLE: "Google's extraction service was unavailable.",
   GEMINI_REQUEST_REJECTED: "Google could not process a page with the configured model.",
+  GROQ_UNAVAILABLE: "The extraction service was unavailable.",
+  GROQ_REQUEST_REJECTED: "The extraction service could not process a page.",
   EXTRACTION_MISMATCH: "The transcription could not be verified against the PDF.",
   EMBEDDING_MODEL_UNAVAILABLE: "The local embedding model could not load.",
 };

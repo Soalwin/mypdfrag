@@ -20,7 +20,7 @@ const origin = "http://localhost:3000";
 const config: Config = {
   BETTER_AUTH_SECRET: randomBytes(32).toString("hex"), BETTER_AUTH_URL: origin,
   EXPRESS_PORT: 4000, DATA_DIR: "./data", GEMINI_API_KEY: "fixture-only",
-  GEMINI_MODEL: "gemini-3.5-flash-lite", GEMINI_RPM: 6, GEMINI_TPM: 60_000, GEMINI_TIMEOUT_MS: 30_000,
+  GEMINI_MODEL: "gemini-3.5-flash-lite",
 };
 const vector = [1, ...Array<number>(383).fill(0)];
 const count = (text: string) => text.trim().split(/\s+/u).length + 2;
@@ -47,8 +47,10 @@ async function makePdf(pages: number, tablePage?: number) {
     const sheet = pdf.addPage([600, 800]);
     if (page === tablePage) {
       sheet.drawText(table.title, { x: 48, y: 720, size: 12 });
-      table.headers.forEach((text, col) => sheet.drawText(text, { x: 48 + col * 145, y: 680, size: 12 }));
-      table.rows[0].forEach((text, col) => sheet.drawText(text, { x: 48 + col * 145, y: 650, size: 12 }));
+      // The header and data row have different text widths but share column starts.
+      const columnStarts = [48, 107, 156];
+      table.headers.forEach((text, col) => sheet.drawText(text, { x: columnStarts[col], y: 680, size: 12 }));
+      table.rows[0].forEach((text, col) => sheet.drawText(text, { x: columnStarts[col], y: 650, size: 12 }));
       sheet.drawText(table.notes[0], { x: 48, y: 610, size: 12 });
     } else if (page !== 2) {
       sheet.drawText(`Harbor maintenance checklist, section ${page}.`, { x: 48, y: 720, size: 12 });
@@ -177,6 +179,38 @@ describe("PDF ingestion", () => {
       expect(library.documents[0].versions[0]).toMatchObject({ status: "ready", machineTranscribed: true });
       const [chunk] = await database.db.select().from(chunks).where(eq(chunks.versionId, body.versionId));
       expect(chunk).toMatchObject({ page: 1, extractionMethod: "gemini-scanned" });
+    } finally {
+      await stop();
+    }
+  }, 25_000);
+
+  it("indexes aligned tables and surrounding prose from the PDF text layer", async () => {
+    const owner = await account("aligned-table");
+    const pdf = await PDFDocument.create();
+    const page = pdf.addPage([600, 800]);
+    page.drawText("Supply handbook 2025", { x: 48, y: 745, size: 12 });
+    page.drawText("The warehouse opened in 2016.", { x: 48, y: 720, size: 12 });
+    page.drawLine({ start: { x: 42, y: 705 }, end: { x: 210, y: 705 }, thickness: 1 });
+    const rows = [table.headers, table.rows[0], ["Chain", "18.4", "22.1"], ["Hooks", "12.1", "16.5"]];
+    const columnStarts = [48, 115, 170];
+    rows.forEach((row, index) => row.forEach((text, column) => {
+      page.drawText(text, { x: columnStarts[column], y: 696 - index * 18, size: 12 });
+    }));
+    page.drawText(table.notes[0], { x: 48, y: 615, size: 12 });
+    const { body } = await upload(owner, Buffer.from(await pdf.save()), "Supply handbook.pdf").expect(202);
+    const transcribe = vi.fn();
+    const stop = startIngestion(database.db, { loadEmbedder, transcribe });
+    try {
+      const job = await until(() => jobFor(body.versionId), ({ status }) => status === "done" || status === "failed");
+      expect(job).toMatchObject({ status: "done", lastError: null });
+      expect(transcribe).not.toHaveBeenCalled();
+      const indexed = await database.db.select().from(chunks).where(eq(chunks.versionId, body.versionId));
+      expect(indexed.map(({ content }) => content)).toEqual(expect.arrayContaining([
+        "Supply handbook 2025\nThe warehouse opened in 2016.",
+        "Item | January | February\nNylon line | 42.5 | 57.2\nChain | 18.4 | 22.1\nHooks | 12.1 | 16.5",
+        table.notes[0],
+      ]));
+      expect(indexed.every(({ extractionMethod }) => extractionMethod === "local")).toBe(true);
     } finally {
       await stop();
     }

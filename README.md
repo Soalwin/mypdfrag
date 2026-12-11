@@ -4,7 +4,7 @@ Document Chat is a local, single-instance prototype. Upload PDFs to a private li
 
 ## Run locally
 
-Use Node.js 22.14.0. Run `npm ci`, then copy `.env.example` to `.env` if you are setting up the workspace for the first time. Set `BETTER_AUTH_SECRET` to a random secret and put your Google AI Studio key in `GEMINI_API_KEY`. The tested model is `gemini-3.5-flash-lite`. Set `GEMINI_RPM` and `GEMINI_TPM` for your project and keep credentials in the ignored `.env`.
+Use Node.js 22.14.0. Run `npm ci`, then copy `.env.example` to `.env` if you are setting up the workspace for the first time. Set `BETTER_AUTH_SECRET` to a random secret and put your Google AI Studio key in `GEMINI_API_KEY` in the ignored `.env`. The tested model is `gemini-3.5-flash-lite`.
 
 ```sh
 node --input-type=module -e "import { randomBytes } from 'node:crypto'; console.log(randomBytes(32).toString('hex'))"
@@ -26,7 +26,7 @@ Run `npm run check` for strict TypeScript checks and `npm test` for integration 
 
 - Uploads require a non-confidential acknowledgement. The server validates the multipart payload, PDF signature, file size, page count, and parseability before creating a document, version, and job in one transaction. Limits are 25 MiB and 300 pages per PDF, 10 documents and 250 MiB per account, and one active ingestion per account.
 - Express polls for due work and processes one job at a time. It checkpoints each page with its chunks and renews the lease while working. An expired lease can resume at the next uncommitted page. Transient provider errors retry at most three job attempts, with backoff and the longer provider delay when supplied. A failed version stays unavailable.
-- A bounded worker thread runs PDF validation, page extraction, and single-page PDF extraction. Ordinary pages use unpdf. Pages flagged as scanned or complex go to Gemini, which returns structured prose and table blocks. Local text is used to check numeric values and recognizable row and column labels. The UI labels files with machine-transcribed pages.
+- A bounded worker thread validates PDFs and extracts ordinary text and regularly aligned tables from the PDF text layer with unpdf. Scanned pages and other complex layouts go to Gemini as single-page PDFs for transcription into prose and table blocks. Local text is used to check numeric values and recognizable row and column labels. The UI labels files with machine-transcribed pages.
 - Chunks repeat table context where identifiable and use the pinned `Xenova/bge-small-en-v1.5` tokenizer. Stored embeddings use quantized CPU inference, CLS pooling, and L2 normalization at 384 dimensions. Changing the model, its revision, or its representation requires reindexing affected documents before using them for retrieval.
 
 Use non-confidential demo files. Gemini receives complete single pages when the local extractor flags them as complex or scanned. Layout detection and transcription are heuristic, and scanned pages may lack local text for comparison. Review the original PDF when verifying an extracted value.
@@ -35,7 +35,7 @@ Use non-confidential demo files. Gemini receives complete single pages when the 
 
 - After a PDF is ready, ask a question in the workspace. Select a numbered citation to see the extracted quote and open its source page. The workspace shows the latest 50 messages in the current corpus revision.
 - Search combines cosine similarity, PostgreSQL full-text search, and bounded literal matching for identifiers and numeric values. Each search branch filters by owner, current version, and ready status before ranking. Follow-up rewrites use recent history from the current revision as context and search alongside the original question.
-- Gemini receives the question and selected excerpts. The server checks that quotes occur in those excerpts, checks numeric values and common units, then asks Gemini to verify each claim against only its cited quotes. The server refuses when evidence is insufficient and reports service failures separately. The project quota must allow two calls per supported standalone answer and up to three when a follow-up needs rewriting. Ingestion shares the same quota and leaves capacity for chat.
+- Gemini receives the question and selected excerpts. The server checks that quotes occur in those excerpts, checks numeric values and common units, then asks Gemini to verify each claim against only its cited quotes. The server refuses when evidence is insufficient and reports service failures separately. The Gemini project quota covers ingestion and chat. A supported standalone answer takes two calls, and a follow-up can take three when it needs rewriting.
 - The server checks the session, corpus revision, and source versions again before committing an exchange. A change during verification can return `DOCUMENTS_CHANGED`. Retrieval and verification can still miss evidence or conflicts, and the app does not promise complete counts or whole-corpus summaries.
 
 ## Replace or delete a PDF

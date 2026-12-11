@@ -16,7 +16,7 @@ const origin = "http://localhost:3000";
 const config: Config = {
   BETTER_AUTH_SECRET: randomBytes(32).toString("hex"), BETTER_AUTH_URL: origin,
   EXPRESS_PORT: 4000, DATA_DIR: "./data", GEMINI_API_KEY: "fixture-only",
-  GEMINI_MODEL: "gemini-3.5-flash-lite", GEMINI_RPM: 6, GEMINI_TPM: 60_000, GEMINI_TIMEOUT_MS: 30_000,
+  GEMINI_MODEL: "gemini-3.5-flash-lite",
 };
 const vector = [1, ...Array<number>(383).fill(0)];
 const loadEmbedder = async () => ({ count: (text: string) => text.split(/\s+/u).length + 2,

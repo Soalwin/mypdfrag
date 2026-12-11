@@ -86,7 +86,7 @@ export function mountChat(router: Router, db: Database, dependencies: ChatDepend
       }
 
       const standaloneQuestion = queries.at(-1)?.text ?? question;
-      const verified = await answerQuestion(dependencies.generate, standaloneQuestion, evidence, deadline);
+      const verified = await answerQuestion(dependencies.generate, standaloneQuestion, evidence, deadline, question);
       deadline.throwIfAborted();
       const text = verified.map(({ text }) => text);
       const result = await db.transaction(async (tx) => {

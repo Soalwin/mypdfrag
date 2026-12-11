@@ -30,7 +30,7 @@ const fields = { ...sourceFields, content: chunks.content, tokenCount: chunks.to
 export type Evidence = { [K in keyof typeof fields]: (typeof fields)[K]["_"]["data"] };
 
 const stopWords = new Set("a an and are as at be by can did do does for from had has have how i in is it of on or should than that the their this to was were what when where which who why will with would you".split(" "));
-const escaped = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+export const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 const codePattern = /(?<![\w-])(?=[a-z0-9_/-]*[a-z])(?=[a-z0-9_/-]*\d)[a-z0-9][a-z0-9_/-]{2,39}(?![\w-])/giu;
 export const numberPattern = /(?<![\p{L}\d_.,])[-+−]?(?:[$€£₹]\s*)?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,:/-]\d+)*)(?:[ \u00a0]?[%‰])?(?![\p{L}\d_]|[.,]\d)/gu;
 
@@ -43,7 +43,7 @@ export function numericToken(token: string) {
 }
 
 function literals(query: string) {
-  const codes = [...query.matchAll(codePattern)].map(([code]) => `(?<![[:alnum:]_-])${escaped(code)}(?![[:alnum:]_-])`);
+  const codes = [...query.matchAll(codePattern)].map(([code]) => `(?<![[:alnum:]_-])${escapeRegex(code)}(?![[:alnum:]_-])`);
   const values = [...query.matchAll(numberPattern)].map(([raw]) => {
     const plain = numericToken(raw);
     const format = plain.match(/^([-+]?[$€£₹]?)(\d{4,})(\.\d+)?([%‰])?$/u);
@@ -51,7 +51,7 @@ function literals(query: string) {
       ? format[1] + format[2].replace(/\B(?=(\d{3})+(?!\d))/gu, ",") +
       (format[3] ?? "") + (format[4] ?? "") : plain;
     const patterns = [...new Set([raw, plain, grouped])].map((value) =>
-      escaped(value).replace(/([$€£₹])[ \u00a0]*/gu, "$1[[:space:]]*").replace(/[ \u00a0]?([%‰])/gu, "[[:space:]]*$1"));
+      escapeRegex(value).replace(/([$€£₹])[ \u00a0]*/gu, "$1[[:space:]]*").replace(/[ \u00a0]?([%‰])/gu, "[[:space:]]*$1"));
     return `(?<![[:alnum:]_.,+−-])(?:${patterns.join("|")})(?![[:alnum:]_]|[.,][0-9])`;
   });
   return [...new Set([...codes, ...values])].slice(0, 12);

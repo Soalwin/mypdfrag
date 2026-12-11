@@ -15,7 +15,7 @@ const origin = "http://localhost:3000";
 const config: Config = {
   BETTER_AUTH_SECRET: randomBytes(32).toString("hex"), BETTER_AUTH_URL: origin,
   EXPRESS_PORT: 4000, DATA_DIR: "./data", GEMINI_API_KEY: "fixture-only",
-  GEMINI_MODEL: "gemini-3.5-flash-lite", GEMINI_RPM: 6, GEMINI_TPM: 60_000, GEMINI_TIMEOUT_MS: 30_000,
+  GEMINI_MODEL: "gemini-3.5-flash-lite",
 };
 const vector = [1, ...Array<number>(383).fill(0)];
 const file = Buffer.from("%PDF-1.4\nSynthetic fixture\n%%EOF\n");
@@ -27,7 +27,10 @@ type Request = Parameters<GenerateJson>[0];
 type ModelInput = {
   question: string;
   evidence?: Array<{ id: string; content: string; documentName: string; page: number }>;
-  claims?: Array<{ claim: number; text: string; quotes: Array<{ quote: string }> }>;
+  claims?: Array<{
+    claim: number; text: string; quotes: Array<{ quote: string }>;
+    calculations?: Array<{ operation: string; operands: string[]; result: string }>;
+  }>;
   history?: Array<{ role: string; content: string }>;
 };
 type Reply = (input: ModelInput, request: Request) => unknown | Promise<unknown>;
@@ -159,6 +162,36 @@ describe("grounded chat", () => {
     expect(body.messages[1]).toMatchObject({ claims: [note] });
   });
 
+  it("accepts PDF whitespace differences and saves the original source passage", async () => {
+    const owner = await account("wrapped-quote");
+    const sourceQuote = "Marcus Feld was CTO through March\r\n2025, when Priya Nandakumar succeeded\t  him.";
+    const modelQuote = "Marcus Feld was CTO through March 2025, when Priya Nandakumar succeeded him.";
+    const answer = "Priya Nandakumar succeeded Marcus Feld as CTO.";
+    const question = "Who succeeded Marcus Feld as CTO?";
+    await seed(owner.id, "leadership", { content: `Company overview\n${sourceQuote}\nProduct line`, page: 1 });
+
+    let snippet = modelQuote;
+    let reviews = 0;
+    respond = (input) => {
+      if (input.claims) {
+        reviews++;
+        expect(input.claims[0].quotes[0].quote).toBe(sourceQuote);
+        return { checks: [{ claim: 0, supported: true }], answersQuestion: true };
+      }
+      return draft(input, answer, snippet, input.evidence?.[0].id);
+    };
+
+    const { body } = await ask(owner.agent, question).expect(200);
+    expect(body.messages[1]).toMatchObject({
+      claims: [answer], sources: [{ quote: sourceQuote, page: 1 }],
+    });
+
+    snippet = modelQuote.replace("succeeded", "replaced");
+    const rejected = await ask(owner.agent, question).expect(200);
+    expect(rejected.body.messages[1]).toMatchObject({ content: refusal, sources: [] });
+    expect(reviews).toBe(1);
+  });
+
   it("refuses unknown citations, fabricated quotes, wrong units, and non-entailing quotes", async () => {
     const candidates = [
       (input: ModelInput) => draft(input, truth, quote, "unrecognized"),
@@ -177,6 +210,65 @@ describe("grounded chat", () => {
       expect(body.messages[1]).toMatchObject({ content: refusal, claims: [], sources: [] });
     }
     expect(reviews).toBe(1);
+  });
+
+  it("grounds hypothetical amounts and checks calculated figures before asking Gemini to verify the claim", async () => {
+    const owner = await account("numeric-evidence");
+    const policy = "Expenses above USD 2,000 require department head approval.";
+    const revenue = "Year | Revenue (USD million) | R&D spend (USD million)\n2024 | 51.0 | 9.7\n2025 | 66.3 | 14.6";
+    const leave = "Employees receive 24 days of leave, plus 3 after five years of service, and can carry over up to 8.";
+    await seed(owner.id, "numeric-policy", { content: `${policy}\n${revenue}\n${leave}` });
+
+    let reviews = 0;
+    const askWithDraft = async (
+      question: string, answer: string, quote: string, calculations?: NonNullable<ModelInput["claims"]>[number]["calculations"],
+      verifiedCalculations = calculations,
+    ) => {
+      respond = (input) => {
+        if (input.claims) {
+          reviews++;
+          expect(input.claims[0].calculations).toEqual(verifiedCalculations);
+          return { checks: [{ claim: 0, supported: true }], answersQuestion: true };
+        }
+        return {
+          status: "answered",
+          claims: [{ text: answer, sources: [{ id: input.evidence?.[0].id, quote }], calculations }],
+        };
+      };
+      const { body } = await ask(owner.agent, question).expect(200);
+      return body.messages[1].content;
+    };
+
+    const approvalQuestion = "Who must approve a USD 12,000 expense?";
+    const approval = "A USD 12,000 expense requires department head approval.";
+    expect(await askWithDraft(approvalQuestion, approval, policy)).toBe(approval);
+    expect(await askWithDraft(approvalQuestion, approval.replace("12,000", "13,000"), policy)).toBe(refusal);
+
+    const growthQuestion = "How much did revenue grow from 2024 to 2025?";
+    const growth = "Revenue increased by USD 15.3 million, about 30%.";
+    const difference = { operation: "difference", operands: ["66.3", "51.0"], result: "15.3" };
+    const change = { operation: "percent_change", operands: ["66.3", "51.0"], result: "30%" };
+    expect(await askWithDraft(growthQuestion, growth, revenue, [difference, change])).toBe(growth);
+    expect(await askWithDraft(growthQuestion, growth.replace("30%", "31%"), revenue, [
+      difference, { ...change, result: "31%" },
+    ])).toBe(refusal);
+    expect(await askWithDraft(growthQuestion, growth, revenue, [
+      { ...difference, operands: ["75.3", "60"] }, change,
+    ])).toBe(refusal);
+
+    const shareQuestion = "What share of 2025 revenue went to R&D?";
+    const share = "About 22.02% of 2025 revenue went to R&D.";
+    const percentage = { operation: "percentage", operands: ["14.6", "66.3"], result: "22.02%" };
+    expect(await askWithDraft(shareQuestion, share, revenue, [
+      { ...percentage, result: "22.0211161387631976" },
+    ], [percentage])).toBe(share);
+
+    const leaveQuestion = "How many days can a 6-year employee take with maximum carryover?";
+    const leaveAnswer = "A 6-year employee can take up to 35 days.";
+    const sum = { operation: "sum", operands: ["24", "3", "8"], result: "35" };
+    expect(await askWithDraft(leaveQuestion, leaveAnswer, leave, [sum])).toBe(leaveAnswer);
+    expect(await askWithDraft(leaveQuestion, "Employees receive 24 days before additions.", leave, [sum])).toBe(refusal);
+    expect(reviews).toBe(4);
   });
 
   it("reports conflicts with separate claim citations and preserves untrusted text as data", async () => {

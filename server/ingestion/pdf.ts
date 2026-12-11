@@ -1,9 +1,15 @@
 import { once } from "node:events";
 import { Worker } from "node:worker_threads";
 import { IngestionError } from "./errors";
+import type { Block } from "./extraction";
 
 export type PdfCommand = { kind: "validate" } | { kind: "extract" | "split"; page: number };
-export type LocalPage = { text: string; rows: string[][]; mode: "blank" | "local" | "scanned" | "complex" };
+export type LocalPage = {
+  text: string;
+  rows: string[][];
+  mode: "blank" | "local" | "scanned" | "complex";
+  blocks?: Block[];
+};
 
 export async function openPdf(bytes: Uint8Array, signal?: AbortSignal, startupCode = "INVALID_PDF") {
   signal?.throwIfAborted();

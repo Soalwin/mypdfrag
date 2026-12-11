@@ -26,9 +26,9 @@ export function createTranscriber(generate: GenerateJson): Transcribe {
   return async (pdf, signal) => {
     try {
       const { blocks } = await generate({
-        lane: "ingestion", instructions: extractionPrompt, schema: pageSchema,
+        instructions: extractionPrompt, schema: pageSchema,
         parts: [{ inlineData: { mimeType: "application/pdf", data: Buffer.from(pdf).toString("base64") } }],
-        maxOutputTokens: 6_000, estimatedTokens: 8_000, signal,
+        maxOutputTokens: 6_000, signal,
       });
       let chars = 0;
       for (const block of blocks) {
